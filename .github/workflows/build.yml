@@ -23,12 +23,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android build-tools and platform
         run: |
-          sdkmanager "build-tools;36.0.0" "platforms;android-34"
+          SDK_BIN="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_BIN" ]; then
+            SDK_BIN="$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          fi
+          yes | "$SDK_BIN" --licenses > /dev/null || true
+          "$SDK_BIN" "build-tools;36.0.0" "platforms;android-34"
 
       - name: Build & sign APK
         run: |
