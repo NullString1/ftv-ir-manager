@@ -100,6 +100,8 @@ public class MainActivity extends Activity {
     private BluetoothGattCharacteristic cMapping, cControl, cBlast, cVendor;
     private boolean gattReady = false;
     private boolean connecting = false;
+    private volatile boolean sawMtu = false;
+    private boolean discoveryStarted = false;
     private int chunkSize = 20;
     private final Queue<Runnable> opQueue = new ArrayDeque<>();
     private boolean opInFlight = false;
@@ -991,6 +993,8 @@ public class MainActivity extends Activity {
         cVendor = null;
         gattReady = false;
         connecting = false;
+        sawMtu = false;
+        discoveryStarted = false;
         chunkSize = 20;
         opQueue.clear();
         opInFlight = false;
@@ -1016,9 +1020,24 @@ public class MainActivity extends Activity {
                 if (g != gatt) return;
                 log("GATT state status=" + status + " newState=" + newState);
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                    if (discoveryStarted) return;
+                    if (sawMtu) {
+                        log("MTU already negotiated; discovering services...");
+                        discoveryStarted = true;
+                        try {
+                            g.discoverServices();
+                        } catch (SecurityException se) {
+                            closeGatt();
+                            log("ERROR discoverServices: " + se.getMessage());
+                        }
+                        return;
+                    }
                     setStatus("Remote: Connected, requesting MTU...", "#F6E05E");
                     try {
-                        if (!g.requestMtu(247)) g.discoverServices();
+                        if (!g.requestMtu(247)) {
+                            discoveryStarted = true;
+                            g.discoverServices();
+                        }
                     } catch (SecurityException se) {
                         closeGatt();
                         log("ERROR requestMtu: " + se.getMessage());
@@ -1033,10 +1052,18 @@ public class MainActivity extends Activity {
 
         @Override
         public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
+            sawMtu = true;
             mainHandler.post(() -> {
                 if (g != gatt) return;
-                chunkSize = (status == BluetoothGatt.GATT_SUCCESS && mtu > 23) ? Math.min(200, mtu - 3) : 20;
+                if (status == BluetoothGatt.GATT_SUCCESS && mtu > 23) {
+                    chunkSize = Math.min(200, mtu - 3);
+                }
                 log("MTU=" + mtu + " status=" + status + " chunk=" + chunkSize);
+                if (discoveryStarted) {
+                    log("(ignoring duplicate onMtuChanged)");
+                    return;
+                }
+                discoveryStarted = true;
                 try {
                     g.discoverServices();
                 } catch (SecurityException se) {
